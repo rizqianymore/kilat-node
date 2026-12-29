@@ -102,13 +102,16 @@ pub async fn produce_next_block(app: &AppState) -> ChainResult<Block> {
         let mut progressed = false;
         let mut leftovers = Vec::new();
         for tx in remaining.drain(..) {
-            match next_state.apply_tx(&tx, &app.validator_address, &app.chain_id) {
+            match next_state.apply_tx(&tx, &app.validator_address, &app.chain_id, now) {
                 Ok(()) => {
                     included.push(tx);
                     progressed = true;
                 }
                 Err(ChainError::InvalidNonce { .. })
-                | Err(ChainError::InsufficientBalance { .. }) => leftovers.push(tx),
+                | Err(ChainError::InsufficientBalance { .. })
+                // A time-locked transaction stays in the mempool until a block
+                // timestamp reaches its unlock time.
+                | Err(ChainError::TxLocked { .. }) => leftovers.push(tx),
                 Err(_) => {}
             }
         }
@@ -119,8 +122,16 @@ pub async fn produce_next_block(app: &AppState) -> ChainResult<Block> {
     }
 
     next_state.apply_block_reward(next_height, &app.validator_address)?;
+    let state_root = next_state.compute_state_root();
 
-    let block = Block::new_signed(next_height, prev_block.hash.clone(), now, keypair, included)?;
+    let block = Block::new_signed(
+        next_height,
+        prev_block.hash.clone(),
+        state_root,
+        now,
+        keypair,
+        included,
+    )?;
 
     app.storage
         .save_block_and_state(&block, &next_state)

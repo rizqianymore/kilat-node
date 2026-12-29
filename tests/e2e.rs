@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use chain_core::{Keypair, Transaction, INITIAL_BLOCK_REWARD};
+use chain_core::{
+    verify_state_proof, Keypair, StateProof, Transaction, TxBuilder, INITIAL_BLOCK_REWARD,
+};
 use serde_json::{json, Value};
 
 struct NodeGuard {
@@ -259,4 +261,103 @@ min_block_interval_secs = 2
 
     let mempool = get_json(&client, format!("{base}/mempool")).await;
     assert_eq!(mempool.as_array().unwrap().len(), 0);
+
+    // The authenticated state root in the header matches the status root.
+    let tip_root = blocks[0]["header"]["state_root"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let status_after = get_json(&client, format!("{base}/status")).await;
+    assert_eq!(status_after["state_root"].as_str().unwrap(), tip_root);
+    assert_eq!(tip_root.len(), 64);
+
+    // A light client can verify alice's balance against that root.
+    let proof_resp = get_json(&client, format!("{base}/proof/{}", alice.address())).await;
+    let proof: StateProof = serde_json::from_value(proof_resp["proof"].clone()).unwrap();
+    assert_eq!(proof_resp["height"], 2);
+    assert_eq!(proof_resp["state_root"], tip_root);
+    verify_state_proof(&tip_root, &proof).unwrap();
+
+    // Native multisig: 2-of-2 approvers must co-sign in addition to the sender.
+    let bob = Keypair::from_secret_bytes(&[0x33; 32]);
+    let carol = Keypair::from_secret_bytes(&[0x44; 32]);
+    let multisig_amount = 50_000_000u64;
+    let multisig_fee = 5_000_000u64;
+    let mut multisig_tx = TxBuilder::new(
+        &alice,
+        chain_id,
+        validator.address(),
+        multisig_amount,
+        multisig_fee,
+        1,
+        unix_now(),
+    )
+    .with_multisig(2, vec![bob.address(), carol.address()])
+    .sign_ed25519(&alice)
+    .unwrap();
+    multisig_tx.add_approval(&bob).unwrap();
+    multisig_tx.add_approval(&carol).unwrap();
+    let resp = post_json(
+        &client,
+        format!("{base}/tx"),
+        &serde_json::to_value(&multisig_tx).unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    let resp = post_json(&client, format!("{base}/mine"), &json!({}), Some(api_key)).await;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let block: Value = resp.json().await.unwrap();
+    assert_eq!(block["height"], 3);
+    assert_eq!(block["tx_count"], 1);
+
+    // A time-locked transaction is accepted but stays out of blocks until its
+    // unlock time; the mempool keeps it instead of dropping it.
+    let locked_tx = TxBuilder::new(
+        &alice,
+        chain_id,
+        validator.address(),
+        10_000_000,
+        1_000_000,
+        2,
+        unix_now(),
+    )
+    .with_unlock_time(unix_now() + 600)
+    .sign_ed25519(&alice)
+    .unwrap();
+    let locked_hash = locked_tx.hash().unwrap();
+    let resp = post_json(
+        &client,
+        format!("{base}/tx"),
+        &serde_json::to_value(&locked_tx).unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    let resp = post_json(&client, format!("{base}/mine"), &json!({}), Some(api_key)).await;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let block: Value = resp.json().await.unwrap();
+    assert_eq!(block["height"], 4);
+    assert_eq!(block["tx_count"], 0);
+
+    let lookup = get_json(&client, format!("{base}/tx/{locked_hash}")).await;
+    assert_eq!(lookup["status"], "pending");
+    let mempool = get_json(&client, format!("{base}/mempool")).await;
+    assert_eq!(mempool.as_array().unwrap().len(), 1);
+
+    let alice_bal = get_json(&client, format!("{base}/balance/{}", alice.address())).await;
+    assert_eq!(
+        alice_bal["balance"],
+        1_000_000_000u64 - amount - fee - multisig_amount - multisig_fee
+    );
+    assert_eq!(alice_bal["nonce"], 2);
+
+    // The proof still verifies against the new tip root.
+    let proof_resp = get_json(&client, format!("{base}/proof/{}", alice.address())).await;
+    let proof: StateProof = serde_json::from_value(proof_resp["proof"].clone()).unwrap();
+    verify_state_proof(proof_resp["state_root"].as_str().unwrap(), &proof).unwrap();
 }

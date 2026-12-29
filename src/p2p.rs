@@ -200,11 +200,21 @@ async fn apply_incoming_block(app: &AppState, block: Block, peer_addr: &str) -> 
     let mut next_state = state_guard.clone();
     for tx in &block.transactions {
         next_state
-            .apply_tx(tx, &block.header.proposer, &app.chain_id)
+            .apply_tx(
+                tx,
+                &block.header.proposer,
+                &app.chain_id,
+                block.header.timestamp,
+            )
             .map_err(|e| e.to_string())?;
     }
     next_state
         .apply_block_reward(block.header.height, &block.header.proposer)
+        .map_err(|e| e.to_string())?;
+    // Reject a block whose authenticated state commitment does not match the
+    // state its transactions actually produce.
+    block
+        .verify_state_root(&next_state)
         .map_err(|e| e.to_string())?;
 
     app.storage

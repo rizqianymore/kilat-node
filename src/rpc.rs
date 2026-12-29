@@ -9,7 +9,8 @@ use axum::{
     Json, Router,
 };
 use chain_core::{
-    block_reward, ct_eq, format_amount, Address, Block, ChainError, Transaction, MAX_SUPPLY,
+    block_reward, ct_eq, format_amount, Address, Block, ChainError, StateProof, Transaction,
+    MAX_SUPPLY,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,7 @@ struct StatusResponse {
     mempool_size: usize,
     validator_address: String,
     next_proposer: String,
+    state_root: String,
     rpc_requires_api_key: bool,
 }
 
@@ -86,6 +88,16 @@ struct MineResponse {
 struct HealthResponse {
     ok: bool,
     tip_height: u64,
+}
+
+#[derive(Serialize)]
+struct ProofResponse {
+    address: String,
+    balance: u64,
+    nonce: u64,
+    height: u64,
+    state_root: String,
+    proof: StateProof,
 }
 
 #[derive(Deserialize, Default)]
@@ -165,6 +177,7 @@ pub fn router(app: Arc<AppState>) -> Router {
         .route("/supply", get(get_supply))
         .route("/mine", post(mine_block))
         .route("/balance/:address", get(get_balance))
+        .route("/proof/:address", get(get_state_proof))
         .route("/address/:address/txs", get(get_address_txs))
         .route("/tx", post(submit_tx))
         .route("/tx/:hash", get(get_tx_by_hash))
@@ -249,7 +262,7 @@ const EXPLORER_HTML: &str = r#"<!DOCTYPE html>
     <div class="card"><div class="label">Block Reward</div><div class="val" id="reward">-</div></div>
   </div>
   <div class="search">
-    <input id="q" placeholder="Enter klt0... address or tx hash">
+    <input id="q" placeholder="Enter klt1... address or tx hash">
     <button onclick="lookup()">Lookup</button>
   </div>
   <pre id="result"></pre>
@@ -271,7 +284,7 @@ async function lookup(){
   const v=document.getElementById('q').value.trim();
   const out=document.getElementById('result');
   if(!v) return;
-  const url=v.startsWith('klt0')?'/balance/'+encodeURIComponent(v):'/tx/'+encodeURIComponent(v);
+  const url=(v.startsWith('klt1')||v.startsWith('klt0'))?'/balance/'+encodeURIComponent(v):'/tx/'+encodeURIComponent(v);
   const res=await fetch(url);
   out.style.display='block';
   out.textContent=JSON.stringify(await res.json(),null,2);
@@ -350,6 +363,7 @@ async fn get_status(AxumState(app): AxumState<Arc<AppState>>) -> Json<StatusResp
         mempool_size,
         validator_address: app.validator_address.to_string(),
         next_proposer: app.consensus.expected_proposer(tip_height + 1).to_string(),
+        state_root: app.state.read().await.compute_state_root(),
         rpc_requires_api_key: app.rpc_api_key.is_some(),
     })
 }
@@ -409,6 +423,54 @@ async fn get_balance(
         address: addr.to_string(),
         balance: account.balance,
         nonce: account.nonce,
+    }))
+}
+
+/// Returns a Merkle inclusion proof for an account together with the block
+/// header `state_root` a light client should verify it against.
+async fn get_state_proof(
+    AxumState(app): AxumState<Arc<AppState>>,
+    Path(address): Path<String>,
+) -> Result<Json<ProofResponse>, (StatusCode, String)> {
+    let addr = Address::from_hex(&address).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let tip = app
+        .storage
+        .get_tip_height()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .unwrap_or(0);
+    let block = app
+        .storage
+        .get_block(tip)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "tip block missing".into(),
+            )
+        })?;
+    let state = app.state.read().await;
+
+    let root = state.compute_state_root();
+    if root != block.header.state_root {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "local state does not match the tip state_root".into(),
+        ));
+    }
+    let proof = state.state_proof(&addr).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "account does not exist; its balance is 0 and has no inclusion proof".into(),
+        )
+    })?;
+
+    Ok(Json(ProofResponse {
+        address: addr.to_string(),
+        balance: proof.balance,
+        nonce: proof.nonce,
+        height: tip,
+        state_root: root,
+        proof,
     }))
 }
 

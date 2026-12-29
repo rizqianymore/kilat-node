@@ -270,8 +270,8 @@ mod tests {
         let kp = Keypair::from_secret_bytes(&[40u8; 32]);
         let mut alloc = std::collections::BTreeMap::new();
         alloc.insert(kp.address().to_string(), 1_000);
-        let genesis = Block::genesis(1, kp.address()).unwrap();
         let mut state = State::with_alloc(alloc);
+        let genesis = Block::genesis(1, kp.address(), state.compute_state_root()).unwrap();
         let expected_hash: String;
 
         {
@@ -284,9 +284,17 @@ mod tests {
 
             let to = Keypair::from_secret_bytes(&[41u8; 32]).address();
             let tx = Transaction::new_signed(&kp, "chain-a".into(), to, 25, 1, 0, 2).unwrap();
-            state.apply_tx(&tx, &kp.address(), "chain-a").unwrap();
+            state.apply_tx(&tx, &kp.address(), "chain-a", 2).unwrap();
             state.apply_block_reward(1, &kp.address()).unwrap();
-            let block = Block::new_signed(1, genesis.hash.clone(), 3, &kp, vec![tx]).unwrap();
+            let block = Block::new_signed(
+                1,
+                genesis.hash.clone(),
+                state.compute_state_root(),
+                3,
+                &kp,
+                vec![tx],
+            )
+            .unwrap();
             expected_hash = block.hash.clone();
             storage.save_block_and_state(&block, &state).unwrap();
         }
@@ -313,7 +321,12 @@ mod tests {
     #[test]
     fn refuses_mismatched_chain_identity() {
         let path = scratch_path("identity");
-        let genesis = Block::genesis(1, Keypair::from_secret_bytes(&[42u8; 32]).address()).unwrap();
+        let genesis = Block::genesis(
+            1,
+            Keypair::from_secret_bytes(&[42u8; 32]).address(),
+            State::new().compute_state_root(),
+        )
+        .unwrap();
         {
             let storage = Storage::open(&path).unwrap();
             storage

@@ -55,7 +55,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let storage = Storage::open(&node_cfg.db_path)?;
 
-    // Genesis is fixed by the genesis file; its hash binds the whole database.
+    // Genesis is fixed by the genesis file; its hash (which commits to the
+    // initial state root) binds the whole database.
+    let genesis_state = if storage.get_tip_height()?.is_none() {
+        Some(State::with_alloc(genesis.alloc.clone()))
+    } else {
+        None
+    };
     let genesis_block = match storage.get_tip_height()? {
         Some(_) => storage
             .get_block(0)?
@@ -66,18 +72,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .first()
                 .cloned()
                 .ok_or_else(|| "genesis.validators must not be empty".to_string())?;
-            Block::genesis(genesis.genesis_timestamp, first)?
+            let state_root = genesis_state
+                .as_ref()
+                .map(|state| state.compute_state_root())
+                .unwrap_or_default();
+            Block::genesis(genesis.genesis_timestamp, first, state_root)?
         }
     };
     storage.ensure_chain_identity(&genesis.chain_id, &genesis_block.hash)?;
 
-    let initial_state = if storage.get_tip_height()?.is_none() {
-        let state = State::with_alloc(genesis.alloc.clone());
-        storage.save_block_and_state(&genesis_block, &state)?;
-        info!(hash = %genesis_block.hash, "initialized genesis block");
-        state
-    } else {
-        storage.load_state()?.unwrap_or_default()
+    let initial_state = match genesis_state {
+        Some(mut state) => {
+            storage.save_block_and_state(&genesis_block, &state)?;
+            state.mark_clean();
+            info!(hash = %genesis_block.hash, "initialized genesis block");
+            state
+        }
+        None => storage.load_state()?.unwrap_or_default(),
     };
 
     let validator_keypair = match node_cfg.validator_secret_hex.as_deref() {

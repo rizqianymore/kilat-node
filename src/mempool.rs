@@ -44,7 +44,11 @@ impl Mempool {
         if tx.amount == 0 {
             return Err(ChainError::ZeroAmount);
         }
-        if tx.timestamp.saturating_add(TX_TTL_SECS) < now
+        // A time-locked transaction is allowed to be older than the TTL: it has
+        // to sit in the pool until its unlock time, which may be far in the
+        // future. Future-dated timestamps are still rejected.
+        let locked = tx.unlock_time > now;
+        if (!locked && tx.timestamp.saturating_add(TX_TTL_SECS) < now)
             || tx.timestamp > now.saturating_add(MAX_CLOCK_SKEW_SECS)
         {
             return Err(ChainError::TxTimestampOutOfRange {
@@ -68,8 +72,9 @@ impl Mempool {
     }
 
     fn evict_expired(&mut self, now: u64) {
-        self.txs
-            .retain(|_, tx| tx.timestamp.saturating_add(TX_TTL_SECS) >= now);
+        self.txs.retain(|_, tx| {
+            tx.timestamp.saturating_add(TX_TTL_SECS) >= now || tx.unlock_time > now
+        });
     }
 
     /// Drops the lowest-fee (and oldest as tiebreak) transaction to make room.
@@ -132,7 +137,7 @@ impl Mempool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chain_core::Keypair;
+    use chain_core::{Keypair, TxBuilder};
 
     fn tx(kp: &Keypair, to: &Keypair, fee: u64, nonce: u64, ts: u64, chain: &str) -> Transaction {
         Transaction::new_signed(kp, chain.into(), to.address(), 1, fee, nonce, ts).unwrap()
@@ -185,6 +190,41 @@ mod tests {
         assert!(mp.get(&cheap_hash).is_none());
         assert!(mp.get(&mid_hash).is_some());
         assert!(mp.get(&rich_hash).is_some());
+    }
+
+    #[test]
+    fn time_locked_tx_survives_ttl_until_unlock() {
+        let alice = Keypair::from_secret_bytes(&[56u8; 32]);
+        let bob = Keypair::from_secret_bytes(&[57u8; 32]);
+        let mut mp = Mempool::new();
+
+        let locked = TxBuilder::new(&alice, "kilat", bob.address(), 1, 1, 0, 10)
+            .with_unlock_time(100_000)
+            .sign_ed25519(&alice)
+            .unwrap();
+        let hash = locked.hash().unwrap();
+
+        // Creation timestamp is far past the 1h TTL, but the lock keeps it valid.
+        mp.add_tx(locked, "kilat", 50_000).unwrap();
+        assert!(mp.get(&hash).is_some());
+
+        // A regular stale transaction is still rejected, so the bypass does not
+        // weaken the anti-spam rule.
+        let stale = tx(&alice, &bob, 1, 0, 10, "kilat");
+        assert!(matches!(
+            mp.add_tx(stale, "kilat", 50_000),
+            Err(ChainError::TxTimestampOutOfRange { .. })
+        ));
+
+        mp.add_tx(
+            TxBuilder::new(&alice, "kilat", bob.address(), 2, 1, 1, 50_000)
+                .sign_ed25519(&alice)
+                .unwrap(),
+            "kilat",
+            50_000,
+        )
+        .unwrap();
+        assert_eq!(mp.len(), 2);
     }
 
     #[test]
