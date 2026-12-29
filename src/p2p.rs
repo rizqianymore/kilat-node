@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chain_core::{Block, Transaction};
@@ -14,6 +16,7 @@ use crate::producer::{now_secs, AppState};
 const MAX_SYNC_BATCH: u64 = 50;
 const MAX_P2P_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_P2P_CONNECTIONS: usize = 128;
+const MAX_CONNECTIONS_PER_IP: usize = 8;
 const P2P_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const P2P_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FAILURES_PER_CONNECTION: u32 = 5;
@@ -227,6 +230,54 @@ async fn apply_incoming_block(app: &AppState, block: Block, peer_addr: &str) -> 
     Ok(())
 }
 
+/// Per-IP connection limiter to mitigate eclipse / slot-exhaustion attacks
+/// (Heilman et al., USENIX Security 2015).
+struct IpLimiter {
+    max_per_ip: usize,
+    counts: Mutex<HashMap<IpAddr, usize>>,
+}
+
+struct IpPermit {
+    limiter: Arc<IpLimiter>,
+    ip: IpAddr,
+}
+
+impl Drop for IpPermit {
+    fn drop(&mut self) {
+        if let Ok(mut counts) = self.limiter.counts.lock() {
+            if let Some(count) = counts.get_mut(&self.ip) {
+                if *count <= 1 {
+                    counts.remove(&self.ip);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+}
+
+impl IpLimiter {
+    fn new(max_per_ip: usize) -> Self {
+        Self {
+            max_per_ip,
+            counts: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn try_acquire(self: &Arc<Self>, ip: IpAddr) -> Option<IpPermit> {
+        let mut counts = self.counts.lock().ok()?;
+        let entry = counts.entry(ip).or_insert(0);
+        if *entry >= self.max_per_ip {
+            return None;
+        }
+        *entry += 1;
+        Some(IpPermit {
+            limiter: Arc::clone(self),
+            ip,
+        })
+    }
+}
+
 pub async fn run_p2p_server(addr: String, app: Arc<AppState>) {
     let listener = match TcpListener::bind(&addr).await {
         Ok(l) => l,
@@ -237,6 +288,7 @@ pub async fn run_p2p_server(addr: String, app: Arc<AppState>) {
     };
     info!("P2P server listening on {addr}");
     let conn_limit = Arc::new(Semaphore::new(MAX_P2P_CONNECTIONS));
+    let ip_limit = Arc::new(IpLimiter::new(MAX_CONNECTIONS_PER_IP));
 
     loop {
         let Ok((stream, peer_addr)) = listener.accept().await else {
@@ -246,10 +298,17 @@ pub async fn run_p2p_server(addr: String, app: Arc<AppState>) {
             warn!("dropping p2p connection from {peer_addr}: max connections reached");
             continue;
         };
+        let Some(ip_permit) = ip_limit.try_acquire(peer_addr.ip()) else {
+            warn!(
+                ip = %peer_addr.ip(),
+                "dropping p2p connection: per-IP limit ({MAX_CONNECTIONS_PER_IP}) reached"
+            );
+            continue;
+        };
         let app_clone = Arc::clone(&app);
         let peer_str = peer_addr.to_string();
         tokio::spawn(async move {
-            let _permit = permit;
+            let _permits = (permit, ip_permit);
             handle_connection(stream, app_clone, peer_str).await;
         });
     }
@@ -429,5 +488,22 @@ mod tests {
 
         let second = read_line_capped(&mut reader, 1024).await.unwrap().unwrap();
         assert_eq!(second, b"second".to_vec());
+    }
+
+    #[test]
+    fn ip_limiter_enforces_cap_and_releases_on_drop() {
+        let limiter = Arc::new(IpLimiter::new(2));
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let other: IpAddr = "127.0.0.2".parse().unwrap();
+
+        let p1 = limiter.try_acquire(ip).unwrap();
+        let p2 = limiter.try_acquire(ip).unwrap();
+        assert!(limiter.try_acquire(ip).is_none());
+        // Different IP still has its own budget.
+        let _p_other = limiter.try_acquire(other).unwrap();
+
+        drop(p1);
+        assert!(limiter.try_acquire(ip).is_some());
+        drop(p2);
     }
 }

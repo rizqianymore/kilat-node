@@ -4,7 +4,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State as AxumState},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -106,6 +106,14 @@ async fn security_headers(req: Request, next: Next) -> Response {
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("content-type, x-api-key"),
+    );
     resp
 }
 
@@ -148,6 +156,8 @@ fn authorize_mine(app: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode
 
 pub fn router(app: Arc<AppState>) -> Router {
     Router::new()
+        .route("/explorer", get(get_explorer))
+        .route("/metrics", get(get_metrics))
         .route("/health", get(get_health))
         .route("/peers", get(get_peers))
         .route("/mempool", get(get_mempool))
@@ -173,6 +183,104 @@ async fn get_health(AxumState(app): AxumState<Arc<AppState>>) -> Json<HealthResp
         tip_height,
     })
 }
+
+async fn get_metrics(AxumState(app): AxumState<Arc<AppState>>) -> String {
+    let tip_height = app.storage.get_tip_height().ok().flatten().unwrap_or(0);
+    let mempool_size = app.mempool.read().await.len();
+    let circulating_supply: u64 = app
+        .state
+        .read()
+        .await
+        .accounts
+        .values()
+        .fold(0u64, |acc, acct| acc.saturating_add(acct.balance));
+    format!(
+        "# HELP kilat_tip_height Current blockchain tip height\n\
+         # TYPE kilat_tip_height gauge\n\
+         kilat_tip_height {tip_height}\n\
+         # HELP kilat_mempool_size Pending transactions in mempool\n\
+         # TYPE kilat_mempool_size gauge\n\
+         kilat_mempool_size {mempool_size}\n\
+         # HELP kilat_circulating_supply Circulating KLT supply in base units\n\
+         # TYPE kilat_circulating_supply gauge\n\
+         kilat_circulating_supply {circulating_supply}\n\
+         # HELP kilat_block_reward Current block reward in base units\n\
+         # TYPE kilat_block_reward gauge\n\
+         kilat_block_reward {}\n",
+        block_reward(tip_height)
+    )
+}
+
+async fn get_explorer() -> Html<&'static str> {
+    Html(EXPLORER_HTML)
+}
+
+const EXPLORER_HTML: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kilat Block Explorer</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:24px}
+  .wrap{max-width:960px;margin:0 auto}
+  h1{color:#f0c040;margin:0 0 16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:20px}
+  .card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px}
+  .label{color:#8b949e;font-size:12px;text-transform:uppercase}
+  .val{font-size:20px;font-weight:700;margin-top:4px;color:#58a6ff}
+  table{width:100%;border-collapse:collapse;background:#161b22;border:1px solid #30363d;border-radius:10px;overflow:hidden}
+  th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #30363d;font-size:13px}
+  th{color:#8b949e;background:#0f141a}
+  code{color:#e3b341}
+  .search{display:flex;gap:8px;margin-bottom:16px}
+  input{flex:1;padding:10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
+  button{padding:10px 16px;border-radius:8px;border:0;background:#f0c040;color:#000;font-weight:700;cursor:pointer}
+  pre{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;overflow:auto;display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Kilat Block Explorer</h1>
+  <div class="grid">
+    <div class="card"><div class="label">Height</div><div class="val" id="height">-</div></div>
+    <div class="card"><div class="label">Mempool</div><div class="val" id="mempool">-</div></div>
+    <div class="card"><div class="label">Circulating Supply</div><div class="val" id="supply">-</div></div>
+    <div class="card"><div class="label">Block Reward</div><div class="val" id="reward">-</div></div>
+  </div>
+  <div class="search">
+    <input id="q" placeholder="Enter klt0... address or tx hash">
+    <button onclick="lookup()">Lookup</button>
+  </div>
+  <pre id="result"></pre>
+  <h3>Latest Blocks</h3>
+  <table><thead><tr><th>Height</th><th>Hash</th><th>Txs</th><th>Proposer</th></tr></thead><tbody id="blocks"></tbody></table>
+</div>
+<script>
+async function refresh(){
+  const [st,sp,bl]=await Promise.all([fetch('/status').then(r=>r.json()),fetch('/supply').then(r=>r.json()),fetch('/blocks').then(r=>r.json())]);
+  document.getElementById('height').textContent=st.tip_height;
+  document.getElementById('mempool').textContent=st.mempool_size;
+  document.getElementById('supply').textContent=sp.circulating_formatted+' KLT';
+  document.getElementById('reward').textContent=(sp.next_block_reward/1e8).toFixed(8)+' KLT';
+  document.getElementById('blocks').innerHTML=bl.slice().reverse().map(b=>
+    `<tr><td>#${b.header.height}</td><td><code>${b.hash.slice(0,16)}...</code></td><td>${b.transactions.length}</td><td><code>${b.header.proposer.slice(0,18)}...</code></td></tr>`
+  ).join('');
+}
+async function lookup(){
+  const v=document.getElementById('q').value.trim();
+  const out=document.getElementById('result');
+  if(!v) return;
+  const url=v.startsWith('klt0')?'/balance/'+encodeURIComponent(v):'/tx/'+encodeURIComponent(v);
+  const res=await fetch(url);
+  out.style.display='block';
+  out.textContent=JSON.stringify(await res.json(),null,2);
+}
+refresh();
+setInterval(refresh,3000);
+</script>
+</body>
+</html>"#;
 
 async fn get_peers(AxumState(app): AxumState<Arc<AppState>>) -> Json<Vec<String>> {
     Json(app.p2p.peers().to_vec())
