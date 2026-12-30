@@ -233,7 +233,6 @@ async fn get_metrics(AxumState(app): AxumState<Arc<AppState>>) -> String {
     )
 }
 
-
 async fn get_peers(AxumState(app): AxumState<Arc<AppState>>) -> Json<Vec<String>> {
     Json(app.p2p.peers().to_vec())
 }
