@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kilat Explorer</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="d-flex flex-column min-vh-100">
+  <nav class="navbar navbar-expand-lg bg-body-tertiary border-bottom sticky-top">
+    <div class="container-fluid px-3 px-lg-4">
+      <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="#/">
+        <i class="fa-solid fa-bolt text-warning"></i>
+        <span>Kilat</span>
+        <span class="badge text-bg-secondary fw-normal">Explorer</span>
+      </a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav" aria-controls="nav" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="nav">
+        <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+          <li class="nav-item"><a class="nav-link" data-nav="dashboard" href="#/"><i class="fa-solid fa-gauge-high me-1"></i>Dashboard</a></li>
+          <li class="nav-item"><a class="nav-link" data-nav="blocks" href="#/blocks"><i class="fa-solid fa-cubes me-1"></i>Blocks</a></li>
+          <li class="nav-item"><a class="nav-link" data-nav="mempool" href="#/mempool"><i class="fa-solid fa-right-left me-1"></i>Mempool</a></li>
+          <li class="nav-item"><a class="nav-link" data-nav="verify" href="#/verify"><i class="fa-solid fa-shield-halved me-1"></i>Verify proof</a></li>
+        </ul>
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge rounded-pill text-bg-dark border d-flex align-items-center gap-2 px-3 py-2" id="netBadge" title="Node connection">
+            <i class="fa-solid fa-circle text-secondary small" id="netDot"></i>
+            <span id="netName">connecting…</span>
+          </span>
+          <button class="btn btn-sm btn-outline-secondary" id="themeToggle" type="button" title="Toggle light/dark">
+            <i class="fa-solid fa-moon" id="themeIcon"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container-fluid px-3 px-lg-4 py-4 flex-grow-1">
+    <div id="alert" class="alert d-none" role="alert"></div>
+
+    <section class="mb-4" id="hero">
+      <div class="card">
+        <div class="card-body p-4">
+          <div class="row align-items-center g-3">
+            <div class="col-lg-7">
+              <h1 class="h3 fw-bold mb-1">Kilat Block Explorer</h1>
+              <p class="text-body-secondary mb-0">Proof-of-Authority testnet with hybrid post-quantum signatures and authenticated state roots.</p>
+            </div>
+            <div class="col-lg-5">
+              <form id="searchForm" autocomplete="off">
+                <div class="input-group">
+                  <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
+                  <input id="searchInput" class="form-control" type="search"
+                         placeholder="Height, tx hash, or klt1… address" aria-label="Search">
+                  <button class="btn btn-warning fw-semibold" type="submit">Search</button>
+                </div>
+                <div class="form-text">Block height · transaction hash · account address</div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="view"></div>
+  </main>
+
+  <footer class="border-top bg-body-tertiary py-3 mt-auto">
+    <div class="container-fluid px-3 px-lg-4 d-flex flex-wrap justify-content-between gap-2 small text-body-secondary">
+      <span><i class="fa-solid fa-bolt text-warning me-1"></i>Kilat · lightweight PoA blockchain in Rust</span>
+      <span>Data served locally over <code>/status</code>, <code>/blocks</code>, <code>/proof</code></span>
+    </div>
+  </footer>
+
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastArea"></div>
+
+  <script src="/vendor/bootstrap.bundle.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

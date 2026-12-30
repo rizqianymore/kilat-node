@@ -5,6 +5,7 @@ mod producer;
 mod ratelimit;
 mod rpc;
 mod storage;
+mod web;
 
 use std::sync::Arc;
 use std::time::Duration;
