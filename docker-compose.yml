@@ -1,0 +1,13 @@
+services:
+  node-1:
+    build: .
+    command: ["--config", "config/node-1.toml"]
+    ports:
+      - "8001:8001"
+      - "7001:7001"
+    volumes:
+      - ./config:/app/config:ro
+      - node1-data:/app/data
+
+volumes:
+  node1-data:

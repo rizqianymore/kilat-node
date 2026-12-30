@@ -1,0 +1,3 @@
+[build]
+# Limit parallel build jobs so Cargo does not overload CPU/RAM on WSL.
+jobs = 2

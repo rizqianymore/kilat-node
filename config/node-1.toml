@@ -1,0 +1,11 @@
+# Solo development node: single validator, produces a block every block_time_secs.
+node_id = "node-1"
+validator_address = "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c"
+validator_secret_hex = "0101010101010101010101010101010101010101010101010101010101010101"
+p2p_addr = "127.0.0.1:7001"
+rpc_addr = "127.0.0.1:8001"
+# Set this to protect POST /mine behind an X-API-Key header (wallet-cli --api-key).
+# rpc_api_key = "change-me"
+db_path = "data/solo/chain.redb"
+genesis_path = "config/genesis.json"
+peers = []

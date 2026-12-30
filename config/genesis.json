@@ -1,0 +1,12 @@
+{
+  "chain_id": "kilat-local-1",
+  "block_time_secs": 5,
+  "genesis_timestamp": 1735430000,
+  "validators": [
+    "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c"
+  ],
+  "alloc": {
+    "klt1mc430nnz62yxp09vd558stwwgge8kf96adatesaj3whu0jy0jylqg64z86": 1000000000000,
+    "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c": 1000000000000
+  }
+}

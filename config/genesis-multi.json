@@ -1,0 +1,16 @@
+{
+  "chain_id": "kilat-local-1",
+  "block_time_secs": 5,
+  "genesis_timestamp": 1735430000,
+  "validators": [
+    "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c",
+    "klt1syuhwr4g05t4744r23nvxnr7en9cmz53knhr0gja7c84hr7fkw2qfsd4uw",
+    "klt1a4yj333g68pvd6hfqvufqkv4vy54jfe6t33ljd3kc9rpfty8xlgsl9xhz9"
+  ],
+  "alloc": {
+    "klt1mc430nnz62yxp09vd558stwwgge8kf96adatesaj3whu0jy0jylqg64z86": 1000000000000,
+    "klt132yw8ht5p8cetl2jmvknewjawt9xwzdlrk2pyxlnwjyqrdq0dawq4cqc6c": 1000000000000,
+    "klt1syuhwr4g05t4744r23nvxnr7en9cmz53knhr0gja7c84hr7fkw2qfsd4uw": 500000000000,
+    "klt1a4yj333g68pvd6hfqvufqkv4vy54jfe6t33ljd3kc9rpfty8xlgsl9xhz9": 500000000000
+  }
+}
